@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   deploy:
@@ -16,7 +17,7 @@ jobs:
 
     steps:
       - name: Descargar código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Configurar Bun
         uses: oven-sh/setup-bun@v2
@@ -27,6 +28,15 @@ jobs:
       - name: Compilar proyecto
         run: bun run build
 
+      - name: Obtener token de identidad de GitHub
+        uses: actions/github-script@v8
+        id: idtoken
+        with:
+          script: |
+            const core = require('@actions/core');
+            return await core.getIDToken();
+          result-encoding: string
+
       - name: Desplegar en Azure
         uses: Azure/static-web-apps-deploy@v1
         with:
@@ -34,3 +44,4 @@ jobs:
           action: upload
           app_location: dist
           output_location: ""
+          github_id_token: ${{ steps.idtoken.outputs.result }}
