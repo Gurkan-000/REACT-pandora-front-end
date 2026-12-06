@@ -1,50 +1,25 @@
-
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { useCategorias } from '../../hooks/useCategorias';
+import type { Categoria } from '../../types/categoria';
 import './Categorias.css';
 
-interface Categoria {
-    id: string;
-    name: string;
-}
-
-const DEFAULT_CATEGORIES: Categoria[] = [
-    { id: 'cat-1', name: 'Electrónica' },
-    { id: 'cat-2', name: 'Ropa y accesorios' },
-    { id: 'cat-3', name: 'Hogar' },
-    { id: 'cat-4', name: 'Deportes' }
-];
-
-function getInitialCategories(): Categoria[] {
-    const storedCategories = localStorage.getItem('pandora_categories');
-
-    if (storedCategories) {
-        try {
-            return JSON.parse(storedCategories) as Categoria[];
-        } catch {
-            return DEFAULT_CATEGORIES;
-        }
-    }
-
-    return DEFAULT_CATEGORIES;
-}
-
 function Categorias() {
-    const [categories, setCategories] = useState<Categoria[]>(
-        getInitialCategories
-    );
+    const {
+        categorias,
+        loading,
+        error: loadError,
+        recargar,
+        crear,
+        actualizar,
+        eliminar
+    } = useCategorias();
 
     const [showModal, setShowModal] = useState(false);
     const [editingCategory, setEditingCategory] = useState<Categoria | null>(null);
     const [categoryName, setCategoryName] = useState('');
     const [error, setError] = useState('');
-
-    useEffect(() => {
-        localStorage.setItem(
-            'pandora_categories',
-            JSON.stringify(categories)
-        );
-    }, [categories]);
+    const [saving, setSaving] = useState(false);
 
     const openCreateModal = () => {
         setEditingCategory(null);
@@ -55,7 +30,7 @@ function Categorias() {
 
     const openEditModal = (category: Categoria) => {
         setEditingCategory(category);
-        setCategoryName(category.name);
+        setCategoryName(category.nombre);
         setError('');
         setShowModal(true);
     };
@@ -67,24 +42,24 @@ function Categorias() {
         setError('');
     };
 
-    const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
 
-        const name = categoryName.trim();
+        const nombre = categoryName.trim();
 
-        if (!name) {
+        if (!nombre) {
             setError('El nombre de la categoría es obligatorio');
             return;
         }
 
-        if (name.length > 60) {
+        if (nombre.length > 60) {
             setError('El nombre no puede superar los 60 caracteres');
             return;
         }
 
-        const duplicated = categories.some(
+        const duplicated = categorias.some(
             (category) =>
-                category.name.toLowerCase() === name.toLowerCase() &&
+                category.nombre.toLowerCase() === nombre.toLowerCase() &&
                 category.id !== editingCategory?.id
         );
 
@@ -93,45 +68,44 @@ function Categorias() {
             return;
         }
 
-        if (editingCategory) {
-            setCategories((previous) =>
-                previous.map((category) =>
-                    category.id === editingCategory.id
-                        ? { ...category, name }
-                        : category
-                )
-            );
-        } else {
-            const newCategory: Categoria = {
-                id: crypto.randomUUID
-                    ? crypto.randomUUID()
-                    : `cat-${Date.now()}`,
-                name
-            };
+        setSaving(true);
 
-            setCategories((previous) => [...previous, newCategory]);
+        try {
+            if (editingCategory) {
+                await actualizar(editingCategory.id, { nombre });
+            } else {
+                await crear({ nombre });
+            }
+
+            closeModal();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'No se pudo guardar');
+        } finally {
+            setSaving(false);
         }
-
-        closeModal();
     };
 
-    const handleDelete = (category: Categoria) => {
+    const handleDelete = async (category: Categoria) => {
         const confirmed = window.confirm(
-            `¿Estás seguro de eliminar la categoría "${category.name}"?`
+            `¿Estás seguro de eliminar la categoría "${category.nombre}"?`
         );
 
         if (!confirmed) return;
 
-        setCategories((previous) =>
-            previous.filter((item) => item.id !== category.id)
-        );
+        try {
+            await eliminar(category.id);
+        } catch (e) {
+            window.alert(
+                e instanceof Error ? e.message : 'No se pudo eliminar'
+            );
+        }
     };
 
     return (
         <div className="categories-module">
             <div className="categories-toolbar">
                 <div className="categories-counter">
-                    Total de categorías: <strong>{categories.length}</strong>
+                    Total de categorías: <strong>{categorias.length}</strong>
                 </div>
 
                 <button
@@ -152,10 +126,29 @@ function Categorias() {
                     </thead>
 
                     <tbody>
-                        {categories.length > 0 ? (
-                            categories.map((category) => (
+                        {loading ? (
+                            <tr>
+                                <td colSpan={2} className="categories-empty">
+                                    Cargando categorías...
+                                </td>
+                            </tr>
+                        ) : loadError ? (
+                            <tr>
+                                <td colSpan={2} className="categories-empty">
+                                    {loadError}{' '}
+                                    <button
+                                        type="button"
+                                        className="category-edit-button"
+                                        onClick={recargar}
+                                    >
+                                        Reintentar
+                                    </button>
+                                </td>
+                            </tr>
+                        ) : categorias.length > 0 ? (
+                            categorias.map((category) => (
                                 <tr key={category.id}>
-                                    <td>{category.name}</td>
+                                    <td>{category.nombre}</td>
 
                                     <td className="category-actions">
                                         <button
@@ -241,8 +234,13 @@ function Categorias() {
                                 <button
                                     type="submit"
                                     className="category-save-button"
+                                    disabled={saving}
                                 >
-                                    {editingCategory ? 'Guardar cambios' : 'Registrar'}
+                                    {saving
+                                        ? 'Guardando...'
+                                        : editingCategory
+                                            ? 'Guardar cambios'
+                                            : 'Registrar'}
                                 </button>
                             </div>
                         </form>
