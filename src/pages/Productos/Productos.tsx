@@ -1,86 +1,24 @@
-
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { useProductos } from '../../hooks/useProductos';
+import { useCategorias } from '../../hooks/useCategorias';
+import type { Producto } from '../../types/producto';
 import './Productos.css';
 
-interface Categoria {
-    id: string;
-    name: string;
-}
-
-interface Producto {
-    id: string;
-    name: string;
-    price: number;
-    categoryId: string;
-}
-
-const DEFAULT_PRODUCTS: Producto[] = [
-    {
-        id: 'prod-1',
-        name: 'Audífonos inalámbricos',
-        price: 129.90,
-        categoryId: 'cat-1'
-    },
-    {
-        id: 'prod-2',
-        name: 'Polera urbana',
-        price: 79.90,
-        categoryId: 'cat-2'
-    },
-    {
-        id: 'prod-3',
-        name: 'Lámpara de escritorio',
-        price: 54.50,
-        categoryId: 'cat-3'
-    },
-    {
-        id: 'prod-4',
-        name: 'Mochila deportiva',
-        price: 99.00,
-        categoryId: 'cat-4'
-    }
-];
-
-function getInitialProducts(): Producto[] {
-    const storedProducts = localStorage.getItem('pandora_products');
-
-    if (storedProducts) {
-        try {
-            return JSON.parse(storedProducts) as Producto[];
-        } catch {
-            return DEFAULT_PRODUCTS;
-        }
-    }
-
-    return DEFAULT_PRODUCTS;
-}
-
-function getCategories(): Categoria[] {
-    const storedCategories = localStorage.getItem('pandora_categories');
-
-    if (storedCategories) {
-        try {
-            return JSON.parse(storedCategories) as Categoria[];
-        } catch {
-            return [];
-        }
-    }
-
-    return [
-        { id: 'cat-1', name: 'Electrónica' },
-        { id: 'cat-2', name: 'Ropa y accesorios' },
-        { id: 'cat-3', name: 'Hogar' },
-        { id: 'cat-4', name: 'Deportes' }
-    ];
-}
-
 function Productos() {
-    const [products, setProducts] = useState<Producto[]>(
-        getInitialProducts
-    );
+    const {
+        productos,
+        loading: loadingProductos,
+        error: loadError,
+        recargar,
+        crear,
+        actualizar,
+        eliminar
+    } = useProductos();
 
-    const [categories] = useState<Categoria[]>(getCategories);
+    const { categorias, loading: loadingCategorias } = useCategorias();
+
+    const loading = loadingProductos || loadingCategorias;
 
     const [showModal, setShowModal] = useState(false);
     const [editingProduct, setEditingProduct] = useState<Producto | null>(null);
@@ -89,16 +27,10 @@ function Productos() {
     const [productPrice, setProductPrice] = useState('');
     const [categoryId, setCategoryId] = useState('');
     const [error, setError] = useState('');
-
-    useEffect(() => {
-        localStorage.setItem(
-            'pandora_products',
-            JSON.stringify(products)
-        );
-    }, [products]);
+    const [saving, setSaving] = useState(false);
 
     const openCreateModal = () => {
-        if (categories.length === 0) {
+        if (categorias.length === 0) {
             window.alert(
                 'Primero debes registrar una categoría para crear productos.'
             );
@@ -108,16 +40,16 @@ function Productos() {
         setEditingProduct(null);
         setProductName('');
         setProductPrice('');
-        setCategoryId(categories[0].id);
+        setCategoryId(categorias[0].id);
         setError('');
         setShowModal(true);
     };
 
     const openEditModal = (product: Producto) => {
         setEditingProduct(product);
-        setProductName(product.name);
-        setProductPrice(String(product.price));
-        setCategoryId(product.categoryId);
+        setProductName(product.nombre);
+        setProductPrice(String(product.precio));
+        setCategoryId(product.categoria);
         setError('');
         setShowModal(true);
     };
@@ -131,70 +63,69 @@ function Productos() {
         setError('');
     };
 
-    const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
 
-        const name = productName.trim();
-        const price = Number(productPrice);
+        const nombre = productName.trim();
+        const precio = Number(productPrice);
 
-        if (!name) {
+        if (!nombre) {
             setError('El nombre del producto es obligatorio');
             return;
         }
 
-        if (name.length > 100) {
+        if (nombre.length > 100) {
             setError('El nombre no puede superar los 100 caracteres');
             return;
         }
 
-        if (!productPrice.trim() || !Number.isFinite(price) || price <= 0) {
+        if (!productPrice.trim() || !Number.isFinite(precio) || precio <= 0) {
             setError('Ingresa un precio válido mayor que cero');
             return;
         }
 
-        if (!categoryId || !categories.some((category) => category.id === categoryId)) {
+        if (!categoryId || !categorias.some((category) => category.id === categoryId)) {
             setError('Debes seleccionar una categoría válida');
             return;
         }
 
-        if (editingProduct) {
-            setProducts((previous) =>
-                previous.map((product) =>
-                    product.id === editingProduct.id
-                        ? { ...product, name, price, categoryId }
-                        : product
-                )
-            );
-        } else {
-            const newProduct: Producto = {
-                id: crypto.randomUUID
-                    ? crypto.randomUUID()
-                    : `prod-${Date.now()}`,
-                name,
-                price,
-                categoryId
-            };
+        setSaving(true);
 
-            setProducts((previous) => [...previous, newProduct]);
+        try {
+            const data = { nombre, precio, categoria: categoryId };
+
+            if (editingProduct) {
+                await actualizar(editingProduct.id, data);
+            } else {
+                await crear(data);
+            }
+
+            closeModal();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'No se pudo guardar');
+        } finally {
+            setSaving(false);
         }
-
-        closeModal();
     };
 
-    const handleDelete = (product: Producto) => {
+    const handleDelete = async (product: Producto) => {
         const confirmed = window.confirm(
-            `¿Estás seguro de eliminar el producto "${product.name}"?`
+            `¿Estás seguro de eliminar el producto "${product.nombre}"?`
         );
 
         if (!confirmed) return;
 
-        setProducts((previous) =>
-            previous.filter((item) => item.id !== product.id)
-        );
+        try {
+            await eliminar(product.id);
+        } catch (e) {
+            window.alert(
+                e instanceof Error ? e.message : 'No se pudo eliminar'
+            );
+        }
     };
 
     const getCategoryName = (id: string) => {
-        return categories.find((category) => category.id === id)?.name
+        return categorias.find((category) => category.id === id)?.nombre
             || 'Sin categoría';
     };
 
@@ -203,7 +134,7 @@ function Productos() {
 
             <div className="products-toolbar">
                 <div className="products-counter">
-                    Total de productos: <strong>{products.length}</strong>
+                    Total de productos: <strong>{productos.length}</strong>
                 </div>
 
                 <button
@@ -226,19 +157,38 @@ function Productos() {
                     </thead>
 
                     <tbody>
-                        {products.length > 0 ? (
-                            products.map((product) => (
+                        {loading ? (
+                            <tr>
+                                <td colSpan={4} className="products-empty">
+                                    Cargando productos...
+                                </td>
+                            </tr>
+                        ) : loadError ? (
+                            <tr>
+                                <td colSpan={4} className="products-empty">
+                                    {loadError}{' '}
+                                    <button
+                                        type="button"
+                                        className="product-edit-button"
+                                        onClick={recargar}
+                                    >
+                                        Reintentar
+                                    </button>
+                                </td>
+                            </tr>
+                        ) : productos.length > 0 ? (
+                            productos.map((product) => (
                                 <tr key={product.id}>
-                                    <td>{product.name}</td>
+                                    <td>{product.nombre}</td>
 
                                     <td>
                                         <span className="product-category-badge">
-                                            {getCategoryName(product.categoryId)}
+                                            {getCategoryName(product.categoria)}
                                         </span>
                                     </td>
 
                                     <td className="product-price">
-                                        S/ {product.price.toFixed(2)}
+                                        S/ {product.precio.toFixed(2)}
                                     </td>
 
                                     <td className="product-actions">
@@ -345,12 +295,12 @@ function Productos() {
                                         Selecciona una categoría
                                     </option>
 
-                                    {categories.map((category) => (
+                                    {categorias.map((category) => (
                                         <option
                                             key={category.id}
                                             value={category.id}
                                         >
-                                            {category.name}
+                                            {category.nombre}
                                         </option>
                                     ))}
                                 </select>
@@ -374,10 +324,13 @@ function Productos() {
                                 <button
                                     type="submit"
                                     className="product-save-button"
+                                    disabled={saving}
                                 >
-                                    {editingProduct
-                                        ? 'Guardar cambios'
-                                        : 'Registrar'}
+                                    {saving
+                                        ? 'Guardando...'
+                                        : editingProduct
+                                            ? 'Guardar cambios'
+                                            : 'Registrar'}
                                 </button>
                             </div>
 
